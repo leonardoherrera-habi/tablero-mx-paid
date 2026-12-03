@@ -83,8 +83,11 @@ fijas en `TASAS` de `index.html`: nov y dic son estimadas y Leonardo las actuali
 Desde el 2-dic-2026: historia desde el 1-ene-2024; la **fuente es donde terminó el lead**
 (`fuente_id`, como Camilo; la campaña sólo decide Paid); selector de **asignados nuevo**
 ("Asignados marketing", `bi_mx.marketing_funnel_asignado_marketing_mx`, el que reporta el
-WBR; default) **/ viejo** (mart), y de **línea** Todas / Ambas / Solo MM / Solo Inmo. Metas
-nuevas: hoja "Planning Q4 2026 · Asignados nuevos" (una copia; ver `PLAN_NUEVO_SHEET_ID`).
+WBR; default) **/ viejo** (mart). Desde el 3-dic-2026, en vez de un selector de línea MM / Inmo
+(se quitó: confundía), cada bloque y campaña muestran **a qué equipo llegó** el lead: comercial
+MM e Inmo (`bi_mx.marketing_funnel_asignado_comercial_{mm,inmo}_mx`) y el **CP asignado
+comercial** = inversión ÷ (MM + Inmo), la definición del plan. Metas nuevas (asignados marketing,
+comercial MM e Inmo): hoja "Planning Q4 2026 · Asignados nuevos" (una copia; ver `PLAN_NUEVO_SHEET_ID`).
 El script escribe por páginas porque ~140 mil filas rebasaban la memoria de Apps Script.
 Detalle de cómo medimos en `DEFINICIONES-MEDICION.md` (local, no se sube).
 

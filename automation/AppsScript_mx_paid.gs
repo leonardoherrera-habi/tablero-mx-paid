@@ -46,12 +46,16 @@ var DICT_TAB = 'MX';
 // año; la hoja aguanta 10 millones de celdas, asi que sobra para varios años.
 var INICIO_HISTORIA = '2024-01-01';
 
-var COLUMNAS = ['fecha', 'segmento', 'plataforma', 'campana', 'medio', 'linea',
+var COLUMNAS = ['fecha', 'segmento', 'plataforma', 'campana', 'medio',
                 'creados', 'calificados', 'asignados', 'cita_agendada', 'cierres',
-                'inversion', 'impressions', 'clicks', 'calificados_nuevo', 'asignados_nuevo'];
-var N_TEXTO = 6;  // las primeras 6 columnas son texto; el resto, numeros
+                'inversion', 'impressions', 'clicks', 'calificados_nuevo', 'asignados_nuevo',
+                'asignados_com_mm', 'asignados_com_inmo'];
+var N_TEXTO = 5;  // las primeras 5 columnas son texto; el resto, numeros
 // sub_canal se quito de la salida el 2-dic-2026: index.html ya no lo usa y,
-// con la linea MM / Inmo y la historia desde 2024, duplicaba las filas.
+// con la historia desde 2024, duplicaba las filas. La linea MM / Inmo
+// (ambas / solo MM / solo Inmo) se quito el 3-dic-2026: respondia a quien LE
+// APLICA el lead y confundia; lo que importa para costos es a que equipo LLEGO
+// (asignados_com_mm / asignados_com_inmo).
 
 // Metas del indicador nuevo ("Asig. marketing"), diarias y del total de Mexico.
 // Es la hoja que alimenta la app "Cumplimiento Q4 · Habi y Tuhabi": del 18-nov al
@@ -165,14 +169,32 @@ var SQL = [
   // Linea MM / Inmo y el indicador nuevo de asignados ("Asignados marketing",
   // el que hoy reporta el WBR). Verificado el 2-dic-2026: 18-nov a 1-dic da
   // 2,323, igual que la app de metas; semana del 23-nov, 1,132, igual que el WBR.
-  // linea_calificacion: 'ambas' (MM & Inmo), 'solo MM', 'solo INMO'.
-  "linea_mm_inmo AS (",
+  "asig_mkt AS (",
   "  SELECT nid,",
-  "    ANY_VALUE(linea_calificacion) AS linea,",
   "    LOGICAL_OR(calificado_mm OR calificado_inmo) AS calificado,",
   "    MIN(IF(en_indicador, fecha_llegada, NULL)) AS d_llegada",
   "  FROM `sellers-main-prod.bi_mx.marketing_funnel_asignado_marketing_mx`",
   "  WHERE pais = 'MX'",
+  "  GROUP BY nid",
+  "),",
+  "",
+  // A que equipo LLEGO el lead: comercial MM o comercial Inmo. Reproducen
+  // exacto la app de metas (18-nov a 1-dic-2026: MM 1,306 · Inmo 1,472). Un
+  // lead puede llegar a los dos (318 en ese ciclo): casi siempre primero a MM
+  // y despues a Inmo por pipeline. Mismo esquema que asig_mkt; la de Inmo trae
+  // la ruta en proveniencia ('MM y viene por pipeline', 'Solo Inmo y llega
+  // directo', 'Lo mando a INMO el experimento'...).
+  "llegada_com_mm AS (",
+  "  SELECT nid, MIN(fecha_llegada) AS d",
+  "  FROM `sellers-main-prod.bi_mx.marketing_funnel_asignado_comercial_mm_mx`",
+  "  WHERE pais = 'MX' AND en_indicador",
+  "  GROUP BY nid",
+  "),",
+  "",
+  "llegada_com_inmo AS (",
+  "  SELECT nid, MIN(fecha_llegada) AS d",
+  "  FROM `sellers-main-prod.bi_mx.marketing_funnel_asignado_comercial_inmo_mx`",
+  "  WHERE pais = 'MX' AND en_indicador",
   "  GROUP BY nid",
   "),",
   "",
@@ -202,8 +224,8 @@ var SQL = [
   // calificacion es de 0 dias de mediana.
   "    IF(ln.calificado, COALESCE(DATE(t.fecha_a_pricing), DATE(t.fecha_creacion)), NULL) AS d_caln,",
   "    ln.d_llegada AS d_asgn,",
-  "    CASE ln.linea WHEN 'ambas' THEN 'Ambas' WHEN 'solo MM' THEN 'Solo MM'",
-  "      WHEN 'solo INMO' THEN 'Solo Inmo' ELSE 'Sin línea' END AS linea,",
+  "    cm.d AS d_cmm,",
+  "    ci.d AS d_cinmo,",
   "    CASE",
   "      WHEN lp.nid IS NOT NULL THEN 'Marketing Loop'",
   "      WHEN d.channel_big = 'Brand' THEN 'Brand'",
@@ -232,7 +254,9 @@ var SQL = [
   "  LEFT JOIN asignados_wbr m ON m.nid = t.nid",
   "  LEFT JOIN cierres c ON c.nid = t.nid",
   "  LEFT JOIN loop_nids lp ON lp.nid = t.nid",
-  "  LEFT JOIN linea_mm_inmo ln ON ln.nid = t.nid",
+  "  LEFT JOIN asig_mkt ln ON ln.nid = t.nid",
+  "  LEFT JOIN llegada_com_mm cm ON cm.nid = t.nid",
+  "  LEFT JOIN llegada_com_inmo ci ON ci.nid = t.nid",
   "  CROSS JOIN UNNEST([STRUCT(",
   // La fuente es donde TERMINO el lead (fuente_id), como "MX Query Leads" del
   // Planning; la campaña solo decide si es Paid (decision de Leonardo,
@@ -252,29 +276,30 @@ var SQL = [
   "",
   // 5. Un evento por etapa, cada uno en su propia fecha.
   "eventos AS (",
-  "  SELECT seg, medio, pl, cmp, sub, linea, e.etapa, e.d",
+  "  SELECT seg, medio, pl, cmp, sub, e.etapa, e.d",
   "  FROM leads, UNNEST([",
   "    STRUCT('cre' AS etapa, d_cre AS d), ('cal', d_cal), ('asg', d_asg),",
-  "    ('cit', d_cit), ('cie', d_cie), ('caln', d_caln), ('asgn', d_asgn)]) AS e",
+  "    ('cit', d_cit), ('cie', d_cie), ('caln', d_caln), ('asgn', d_asgn),",
+  "    ('cmm', d_cmm), ('cinmo', d_cinmo)]) AS e",
   "  WHERE e.d >= " + DESDE + " AND e.d < " + HOY,
   "),",
   "",
   "funnel_agg AS (",
-  "  SELECT d, seg, medio, pl, cmp, sub, linea,",
+  "  SELECT d, seg, medio, pl, cmp, sub,",
   "    COUNTIF(etapa = 'cre') AS cre, COUNTIF(etapa = 'cal') AS cal,",
   "    COUNTIF(etapa = 'asg') AS asg, COUNTIF(etapa = 'cit') AS cit,",
   "    COUNTIF(etapa = 'cie') AS cie,",
-  "    COUNTIF(etapa = 'caln') AS caln, COUNTIF(etapa = 'asgn') AS asgn",
+  "    COUNTIF(etapa = 'caln') AS caln, COUNTIF(etapa = 'asgn') AS asgn,",
+  "    COUNTIF(etapa = 'cmm') AS cmm, COUNTIF(etapa = 'cinmo') AS cinmo",
   "  FROM eventos",
-  "  GROUP BY d, seg, medio, pl, cmp, sub, linea",
+  "  GROUP BY d, seg, medio, pl, cmp, sub",
   "),",
   "",
-  // La inversion no se separa por linea: va con linea vacia.
   "unido AS (",
-  "  SELECT d, seg, medio, pl, cmp, sub, '' AS linea, imp, clk, spend,",
-  "    0 AS cre, 0 AS cal, 0 AS asg, 0 AS cit, 0 AS cie, 0 AS caln, 0 AS asgn FROM spend_agg",
+  "  SELECT d, seg, medio, pl, cmp, sub, imp, clk, spend,",
+  "    0 AS cre, 0 AS cal, 0 AS asg, 0 AS cit, 0 AS cie, 0 AS caln, 0 AS asgn, 0 AS cmm, 0 AS cinmo FROM spend_agg",
   "  UNION ALL",
-  "  SELECT d, seg, medio, pl, cmp, sub, linea, 0, 0, 0.0, cre, cal, asg, cit, cie, caln, asgn FROM funnel_agg",
+  "  SELECT d, seg, medio, pl, cmp, sub, 0, 0, 0.0, cre, cal, asg, cit, cie, caln, asgn, cmm, cinmo FROM funnel_agg",
   ")",
   "",
   // 6. Salida con la forma que espera index.html (ver COLUMNAS). Una fila por
@@ -290,16 +315,16 @@ var SQL = [
   "    ELSE pl END AS plataforma,",
   "  cmp AS campana,",
   "  medio,",
-  "  linea,",
   "  SUM(cre) AS creados, SUM(cal) AS calificados, SUM(asg) AS asignados,",
   "  SUM(cit) AS cita_agendada, SUM(cie) AS cierres,",
   "  ROUND(SUM(IFNULL(spend, 0)), 2) AS inversion,",
   "  CAST(SUM(IFNULL(imp, 0)) AS INT64) AS impressions,",
   "  CAST(SUM(IFNULL(clk, 0)) AS INT64) AS clicks,",
-  "  SUM(caln) AS calificados_nuevo, SUM(asgn) AS asignados_nuevo",
+  "  SUM(caln) AS calificados_nuevo, SUM(asgn) AS asignados_nuevo,",
+  "  SUM(cmm) AS asignados_com_mm, SUM(cinmo) AS asignados_com_inmo",
   "FROM unido",
-  "GROUP BY 1, 2, 3, 4, 5, 6",
-  "ORDER BY 1, 2, 3, 4, 5, 6"
+  "GROUP BY 1, 2, 3, 4, 5",
+  "ORDER BY 1, 2, 3, 4, 5"
 ].join('\n');
 
 
@@ -316,7 +341,7 @@ function actualizarTablero() {
   var hoja = obtenerPestana_(ss, 'data');
 
   // Se escribe pagina por pagina, sin juntar todas las filas en memoria: con la
-  // historia desde 2024 y la linea MM / Inmo son ~100 mil filas, y tenerlas
+  // historia desde 2024 son ~100 mil filas, y tenerlas
   // todas a la vez rebasaba la memoria de Apps Script (2-dic-2026).
   var escritas = 0, desde = null, hasta = null;
   hoja.getRange(1, 1, 1, COLUMNAS.length).setValues([COLUMNAS]);
@@ -494,31 +519,38 @@ function leerMetas_(planning) {
 }
 
 
-// Metas diarias del indicador nuevo ("Asig. marketing") del total de Mexico.
-// Columnas de "Plan MX": A fecha (dd/mm/yyyy), L "Asig. marketing". Se buscan
-// por encabezado para no depender de la posicion. Van como tipo 'diaria_nuevo'
-// y segmento 'TOTAL'; index.html las reparte por segmento con los pesos de las
-// metas viejas, igual que la app de metas.
+// Metas diarias del total de Mexico del plan Q4 "Asignados nuevos": asignados
+// marketing (segmento 'TOTAL'), comercial MM ('COM_MM') y comercial Inmo
+// ('COM_INMO'). Columnas de "Plan MX" buscadas por encabezado para no depender
+// de la posicion. Van como tipo 'diaria_nuevo'; index.html las reparte por
+// segmento con los pesos de las metas viejas, igual que la app de metas.
 function leerMetasNuevo_() {
   var libro = SpreadsheetApp.openById(PLAN_NUEVO_SHEET_ID);
   var hoja = libro.getSheetByName(PLAN_NUEVO_TAB);
   if (!hoja) throw new Error('La hoja del plan nuevo no tiene la pestaña ' + PLAN_NUEVO_TAB);
   var tz = libro.getSpreadsheetTimeZone();
   var v = hoja.getDataRange().getValues();
-  var col = -1;
-  for (var r = 0; r < 3 && col < 0; r++) {
-    for (var j = 0; j < v[r].length; j++) if (/Asig\. marketing/.test(String(v[r][j]))) { col = j; break; }
+  function columna(patron, nombre) {
+    for (var r = 0; r < 3; r++) {
+      for (var j = 0; j < v[r].length; j++) if (patron.test(String(v[r][j]).trim())) return j;
+    }
+    throw new Error('No encontre la columna "' + nombre + '" en ' + PLAN_NUEVO_TAB);
   }
-  if (col < 0) throw new Error('No encontre la columna "Asig. marketing" en ' + PLAN_NUEVO_TAB);
+  var cols = [
+    ['TOTAL',    columna(/Asig\. marketing$/, 'Asig. marketing')],
+    ['COM_MM',   columna(/Asig\. comercial MM$/, 'Asig. comercial MM')],
+    ['COM_INMO', columna(/Asig\. comercial Inmo$/, 'Asig. comercial Inmo')]
+  ];
   var filas = [];
   v.forEach(function (fila) {
     if (!(fila[0] instanceof Date)) return;
-    var meta = Number(fila[col]);
-    if (!meta) return;
     var d = Utilities.formatDate(fila[0], tz, 'yyyy-MM-dd');
-    filas.push(['diaria_nuevo', d, d, 'TOTAL', Math.round(meta * 10) / 10, '']);
+    cols.forEach(function (c) {
+      var meta = Number(fila[c[1]]);
+      if (meta) filas.push(['diaria_nuevo', d, d, c[0], Math.round(meta * 10) / 10, '']);
+    });
   });
-  if (filas.length < 28) throw new Error('El plan nuevo trae solo ' + filas.length + ' dias de meta.');
+  if (filas.length < 84) throw new Error('El plan nuevo trae solo ' + filas.length + ' metas diarias.');
   return filas;
 }
 

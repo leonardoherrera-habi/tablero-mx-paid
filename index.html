@@ -245,15 +245,6 @@
       </div>
     </div>
     <div class="filter-group">
-      <label for="f-linea">Línea</label>
-      <select id="f-linea" onchange="render()">
-        <option value="">Todas</option>
-        <option>Ambas</option>
-        <option>Solo MM</option>
-        <option>Solo Inmo</option>
-      </select>
-    </div>
-    <div class="filter-group">
       <label>Indicadores</label>
       <div class="seg" id="f-vista">
         <button class="on" data-v="full" onclick="setSeg('f-vista', this)">Completos</button>
@@ -292,10 +283,11 @@
     app de metas (<code>bi_mx.marketing_funnel_asignado_marketing_mx</code>, por fecha de llegada); sus calificados son los MM o Inmo de esa
     tabla, incluidos los Inmo que no pasan por pricing. <em>Viejo</em> = mart del WBR y calificados que llegaron a pricing: cuadra con
     Marketing NEW y con las metas del Planning.<br>
-    <strong>Línea.</strong> Ambas (aplica a MM y a Inmo), Solo MM y Solo Inmo, según <code>linea_calificacion</code>. Filtra calificados,
-    asignados, citas y cierres; registros, clics e inversión no se separan por línea. Con una línea elegida la inversión es la
-    <strong>total</strong> de la campaña y los costos marcados con * son esa inversión total entre los resultados de la línea. Con
-    "Todas", cada bloque muestra sus asignados repartidos por línea. "Todas" es todo; "Ambas" sólo los leads que califican a MM y a Inmo.<br>
+    <strong>Comercial MM e Inmo.</strong> A qué equipo <em>llegó</em> cada lead, por fecha de llegada (las tablas de la app de metas).
+    Un lead puede llegar a los dos, casi siempre primero a MM y después a Inmo por pipeline, así que MM + Inmo da más que asignados
+    marketing. <em>CP asignado comercial</em> = inversión ÷ (MM + Inmo), la definición del plan "Asignados nuevos": es el costo para
+    comparar campañas. <em>CP comercial MM</em> y <em>CP comercial Inmo</em> cargan toda la inversión a cada equipo (no se puede dividir).
+    Las metas de comercial salen del mismo plan (octubre a diciembre de 2026).<br>
     <strong>Metas.</strong> De asignados ("MX Fuentes") e inversión ("MX Inversion") del Planning 2026 Oficial. En columnas de semana, mes,
     trimestre o año completos se usa la meta exacta del Planning; en días o periodos parciales, la meta mensual repartida por día.
     La meta de inversión está en pesos y se pasa a USD a la tasa fija del budget (18.5). Con asignados <em>nuevo</em>, la meta es la del plan
@@ -325,17 +317,20 @@ const TASAS = {
 const TASA_BUDGET = 18.5;
 
 const NUM_FIELDS = ['creados','calificados','asignados','cita_agendada','cierres','inversion','impressions','clicks',
-                    'calificados_nuevo','asignados_nuevo'];
+                    'calificados_nuevo','asignados_nuevo','asignados_com_mm','asignados_com_inmo'];
 
-// Selección vigente de indicador y línea. Se lee una vez por render(), no en el
+// Selección vigente del indicador de asignados. Se lee una vez por render(), no en el
 // ciclo que recorre las filas.
 //   nuevo: asignados = "Asignados marketing" (bi_mx.marketing_funnel_asignado_marketing_mx),
 //          el que reporta el WBR y la app de metas; calificados = calificado MM o Inmo
 //          de esa tabla (incluye los Inmo que no pasan por pricing).
 //   viejo: asignados = mart del WBR; calificados = llegó a pricing. Cuadra con
 //          Marketing NEW y con las metas del Planning.
-//   linea: '', 'Ambas', 'Solo MM' o 'Solo Inmo' (linea_calificacion de esa tabla).
-const SEL = { nuevo: true, linea: '' };
+// Aparte, y sin depender del selector, cada bloque muestra a qué equipo LLEGÓ el
+// lead: comercial MM o comercial Inmo (bi_mx.marketing_funnel_asignado_comercial_*_mx,
+// las de la app de metas). Un lead puede llegar a los dos, casi siempre a MM primero
+// y a Inmo después por pipeline; por eso MM + Inmo da más que asignados marketing.
+const SEL = { nuevo: true };
 const PLATAFORMAS = ['Facebook', 'Google', 'Bing', 'TikTok', 'ChatGPT'];
 
 // ─── Estado ────────────────────────────────────────────────────────────────────
@@ -466,11 +461,15 @@ const IND = {
   reg:   { l: 'Registros',         t: 'n',     v: a => a.reg,       suma: true },
   cal:   { l: 'Calificados',       t: 'n',     v: a => a.cal,       suma: true },
   asg:   { l: 'Asignados',         t: 'n',     v: a => a.asg,       suma: true },
-  aAmb:  { l: '· asignados Ambas',     t: 'n', v: a => a.aAmb,  suma: true, req: 'lineas' },
-  aMM:   { l: '· asignados Solo MM',   t: 'n', v: a => a.aMM,   suma: true, req: 'lineas' },
-  aInmo: { l: '· asignados Solo Inmo', t: 'n', v: a => a.aInmo, suma: true, req: 'lineas' },
   masg:  { l: 'Meta asignados',    t: 'meta',  v: a => a.metaAsg,   suma: true, req: 'meta' },
   casg:  { l: '% meta asignados',  t: 'cumpl', v: a => div(a.asg, a.metaAsg), req: 'meta' },
+  acm:   { l: 'Llegaron a comercial MM',   t: 'n',     v: a => a.acm,  suma: true },
+  mcm:   { l: 'Meta comercial MM',         t: 'meta',  v: a => a.metaCmm, suma: true, req: 'metaCom' },
+  ccm:   { l: '% meta comercial MM',       t: 'cumpl', v: a => div(a.acm, a.metaCmm), req: 'metaCom' },
+  aci:   { l: 'Llegaron a comercial Inmo', t: 'n',     v: a => a.aci,  suma: true },
+  mci:   { l: 'Meta comercial Inmo',       t: 'meta',  v: a => a.metaCinmo, suma: true, req: 'metaCom' },
+  cci:   { l: '% meta comercial Inmo',     t: 'cumpl', v: a => div(a.aci, a.metaCinmo), req: 'metaCom' },
+  acom:  { l: 'Comercial (MM + Inmo)',     t: 'n',     v: a => a.acm + a.aci, suma: true },
   cit:   { l: 'Citas agendadas',   t: 'n',     v: a => a.cit,       suma: true },
   cie:   { l: 'Cierres',           t: 'n',     v: a => a.cie,       suma: true },
   peso:  { l: 'Peso % calificados', t: 'pct',  v: (a, ref) => div(a.cal, ref && ref.cal) },
@@ -489,19 +488,25 @@ const IND = {
   cpa:   { l: 'CP Asignado',       t: 'cost',  v: a => div(a.inv, a.asg), req: 'inv' },
   cpci:  { l: 'CP Cita',           t: 'cost',  v: a => div(a.inv, a.cit), req: 'inv' },
   cpcie: { l: 'CP Cierre',         t: 'cost',  v: a => div(a.inv, a.cie), req: 'inv' },
+  // CP asignado comercial = inversión ÷ (llegadas a MM + llegadas a Inmo), la
+  // definición del plan "Asignados nuevos". Es el costo limpio para comparar
+  // campañas. Los de MM e Inmo por separado cargan toda la inversión a cada equipo.
+  cpcom: { l: 'CP asignado comercial',  t: 'cost', v: a => div(a.inv, a.acm + a.aci), req: 'inv' },
+  cpcm:  { l: 'CP comercial MM',        t: 'cost', v: a => div(a.inv, a.acm), req: 'inv' },
+  cpcin: { l: 'CP comercial Inmo',      t: 'cost', v: a => div(a.inv, a.aci), req: 'inv' },
 };
 const LISTAS = {
   fuentes: {
-    full:    ['reg','cal','asg','aAmb','aMM','aInmo','masg','casg','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpl','cpql','cpa','cpci','cpcie'],
-    compact: ['reg','cal','asg','aAmb','aMM','aInmo','casg','cie','inv','cpl','cpql','cpa'],
+    full:    ['reg','cal','asg','masg','casg','acm','mcm','ccm','aci','mci','cci','acom','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpl','cpql','cpa','cpcom','cpcm','cpcin','cpci','cpcie'],
+    compact: ['reg','cal','asg','casg','acm','aci','cie','inv','cpl','cpql','cpa','cpcom'],
   },
   lf: {
-    full:    ['imp','clk','ctr','c2l','reg','cal','asg','aAmb','aMM','aInmo','masg','casg','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpm','cpc','cpl','cpql','cpa','cpci','cpcie'],
-    compact: ['imp','clk','ctr','reg','cal','asg','aAmb','aMM','aInmo','cie','inv','cpm','cpc','cpl','cpql','cpa'],
+    full:    ['imp','clk','ctr','c2l','reg','cal','asg','masg','casg','acm','mcm','ccm','aci','mci','cci','acom','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpm','cpc','cpl','cpql','cpa','cpcom','cpcm','cpcin','cpci','cpcie'],
+    compact: ['imp','clk','ctr','reg','cal','asg','acm','aci','cie','inv','cpm','cpc','cpl','cpql','cpa','cpcom'],
   },
   web: {
-    full:    ['imp','clk','ctr','c2l','reg','cal','asg','aAmb','aMM','aInmo','masg','casg','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpm','cpc','cpl','cpql','cpa','cpci','cpcie'],
-    compact: ['imp','clk','ctr','reg','cal','asg','aAmb','aMM','aInmo','cie','inv','cpm','cpc','cpl','cpql','cpa'],
+    full:    ['imp','clk','ctr','c2l','reg','cal','asg','masg','casg','acm','mcm','ccm','aci','mci','cci','acom','cit','cie','peso','conv','tasg','tcit','tcie','axc','inv','minv','cinv','cpm','cpc','cpl','cpql','cpa','cpcom','cpcm','cpcin','cpci','cpcie'],
+    compact: ['imp','clk','ctr','reg','cal','asg','acm','aci','cie','inv','cpm','cpc','cpl','cpql','cpa','cpcom'],
   },
 };
 
@@ -539,11 +544,11 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // ─── Metas ─────────────────────────────────────────────────────────────────────
 const TIPO_GRAN = { week: 'semanal', month: 'mensual', quarter: 'trimestral', year: 'anual' };
 let METAS_IDX = {};   // 'tipo|desde|hasta' -> { segmento: {asg, inv} }
-let META_NUEVO = {};  // 'YYYY-MM-DD' -> meta diaria de Asignados marketing, total México
+let META_NUEVO = {};  // 'TOTAL' | 'COM_MM' | 'COM_INMO' -> { 'YYYY-MM-DD': meta diaria, total México }
 function indexarMetas() {
   METAS_IDX = {}; META_NUEVO = {};
   METAS.forEach(m => {
-    if (m.tipo === 'diaria_nuevo') { META_NUEVO[m.desde] = toNum(m.meta_asignados); return; }
+    if (m.tipo === 'diaria_nuevo') { (META_NUEVO[m.segmento] = META_NUEVO[m.segmento] || {})[m.desde] = toNum(m.meta_asignados); return; }
     const k = `${m.tipo}|${m.desde}|${m.hasta}`;
     (METAS_IDX[k] = METAS_IDX[k] || {})[m.segmento] = { asg: toNum(m.meta_asignados), inv: toNum(m.meta_inversion_mxn) };
   });
@@ -568,11 +573,11 @@ function metaColumna(segs, campo, c, gran) {
 // Meta del indicador nuevo para una columna: la meta diaria del total de México
 // (plan Q4 de "Asignados nuevos") repartida por segmento con los pesos de las
 // metas viejas de ese mes, igual que hace la app de metas.
-function metaNuevoColumna(segs, c) {
-  if (!segs) return null;
+function metaNuevoColumna(segs, c, clave = 'TOTAL') {
+  if (!segs || !META_NUEVO[clave]) return null;
   let total = 0, hay = false;
   for (let d = c.s; d <= c.e; d = addDays(d, 1)) {
-    const n = META_NUEVO[d];
+    const n = META_NUEVO[clave][d];
     const mes = METAS_IDX[`mensual|${d.slice(0, 7)}-01|${finPeriodo(d.slice(0, 7) + '-01', 'month')}`];
     if (n == null || !mes || !mes.TOTAL || !mes.TOTAL.asg) continue;
     const peso = segs.reduce((s, x) => s + ((mes[x] || {}).asg || 0), 0) / mes.TOTAL.asg;
@@ -582,21 +587,15 @@ function metaNuevoColumna(segs, c) {
 }
 
 // ─── Agregación ────────────────────────────────────────────────────────────────
-const vacio = () => ({ imp: 0, clk: 0, reg: 0, cal: 0, asg: 0, cit: 0, cie: 0, inv: 0, aAmb: 0, aMM: 0, aInmo: 0 });
-// Registros, impresiones, clics e inversión no se separan por línea: el lead aún
-// no la tiene al registrarse y la inversión no se reparte entre MM e Inmo.
-// Calificados, asignados, citas y cierres sí siguen el selector de línea.
+const vacio = () => ({ imp: 0, clk: 0, reg: 0, cal: 0, asg: 0, cit: 0, cie: 0, inv: 0, acm: 0, aci: 0, acom: 0 });
 function acumular(a, r, mxn) {
   a.imp += r.impressions; a.clk += r.clicks; a.reg += r.creados;
+  a.cal += SEL.nuevo ? r.calificados_nuevo : r.calificados;
+  a.asg += SEL.nuevo ? r.asignados_nuevo : r.asignados;
+  a.cit += r.cita_agendada; a.cie += r.cierres;
+  a.acm += r.asignados_com_mm; a.aci += r.asignados_com_inmo;
+  a.acom += r.asignados_com_mm + r.asignados_com_inmo;
   a.inv += mxn ? r.inversion * tasa(r.fecha) : r.inversion;
-  const asg = SEL.nuevo ? r.asignados_nuevo : r.asignados;
-  if (!SEL.linea || r.linea === SEL.linea) {
-    a.cal += SEL.nuevo ? r.calificados_nuevo : r.calificados;
-    a.asg += asg; a.cit += r.cita_agendada; a.cie += r.cierres;
-  }
-  if (r.linea === 'Ambas') a.aAmb += asg;
-  else if (r.linea === 'Solo MM') a.aMM += asg;
-  else if (r.linea === 'Solo Inmo') a.aInmo += asg;
 }
 
 function columnas(desde, hasta, gran) {
@@ -617,9 +616,13 @@ function calcularBloque(b, R, cols, colDe, gran, mxn) {
     acumular(tot, r, mxn);
   });
   const metaInvConv = v => (v == null ? null : mxn ? v : v / TASA_BUDGET);
-  tot.metaAsg = null; tot.metaInv = null;
+  tot.metaAsg = null; tot.metaInv = null; tot.metaCmm = null; tot.metaCinmo = null;
   porCol.forEach((a, i) => {
-    a.metaAsg = SEL.linea ? null : SEL.nuevo ? metaNuevoColumna(b.meta, cols[i]) : metaColumna(b.meta, 'asg', cols[i], gran);
+    a.metaAsg = SEL.nuevo ? metaNuevoColumna(b.meta, cols[i]) : metaColumna(b.meta, 'asg', cols[i], gran);
+    a.metaCmm = metaNuevoColumna(b.meta, cols[i], 'COM_MM');
+    a.metaCinmo = metaNuevoColumna(b.meta, cols[i], 'COM_INMO');
+    if (a.metaCmm != null) tot.metaCmm = (tot.metaCmm || 0) + a.metaCmm;
+    if (a.metaCinmo != null) tot.metaCinmo = (tot.metaCinmo || 0) + a.metaCinmo;
     a.metaInv = metaInvConv(metaColumna(b.metaInv, 'inv', cols[i], gran));
     if (a.metaAsg != null) tot.metaAsg = (tot.metaAsg || 0) + a.metaAsg;
     if (a.metaInv != null) tot.metaInv = (tot.metaInv || 0) + a.metaInv;
@@ -632,15 +635,8 @@ const moneda = () => document.querySelector('#f-moneda .on').dataset.v;
 const vista  = () => document.querySelector('#f-vista .on').dataset.v;
 function leerSeleccion() {
   SEL.nuevo = document.querySelector('#f-ind .on').dataset.v === 'nuevo';
-  SEL.linea = document.getElementById('f-linea').value;
 }
-// Con una línea elegida la inversión es la TOTAL de la campaña (no se puede
-// separar entre MM e Inmo); los costos por resultado marcados con * son esa
-// inversión total entre los resultados de la línea: cuánto cuesta cada
-// resultado de esa línea si se le carga toda la inversión.
-const COSTO_POR_RESULTADO = new Set(['cpl', 'cpql', 'cpa', 'cpci', 'cpcie']);
-const textoSeleccion = () => ` · asignados ${SEL.nuevo ? 'nuevo' : 'viejo'}` +
-  (SEL.linea ? ` · línea ${SEL.linea}: inversión total de la campaña; * costo = inversión total ÷ resultados de la línea` : '');
+const textoSeleccion = () => ` · asignados ${SEL.nuevo ? 'nuevo' : 'viejo'}`;
 
 function render() {
   if (!DATA.length) return;
@@ -711,9 +707,9 @@ function render() {
       const req = IND[k].req;
       if (req === 'inv') return conInv.has(bi);
       if (req === 'imp') return conImp.has(bi);
-      if (req === 'meta') return !!(b.meta && METAS.length) && !SEL.linea;
+      if (req === 'meta') return !!(b.meta && METAS.length);
       if (req === 'metaInv') return !!(b.metaInv && METAS.length);
-      if (req === 'lineas') return !SEL.linea;
+      if (req === 'metaCom') return !!(b.meta && META_NUEVO.COM_MM);
       return true;
     });
     const refTot = ref.tot, refCol = ref.porCol;
@@ -724,7 +720,7 @@ function render() {
       const vt = ind.v(tot, refTot);
       const prom = ind.suma && vt != null ? vt / dias : null;
       h += `<tr class="${trCls}"><td class="c-seg" title="${esc(b.n)}${b.nota ? ' — ' + esc(b.nota) : ''}">${titulo}</td>` +
-           `<td class="c-ind">${ind.l}${SEL.linea && COSTO_POR_RESULTADO.has(k) ? ' *' : ''}</td>` +
+           `<td class="c-ind">${ind.l}</td>` +
            `<td class="c-tot ${claseVal(ind.t, vt)}">${fmtVal(ind.t, vt)}</td>` +
            `<td class="c-avg">${prom == null ? '' : fmtVal(ind.t === 'money' || ind.t === 'meta$' ? 'cost' : 'x', prom)}</td>`;
       porCol.forEach((a, i) => {
@@ -766,8 +762,10 @@ const SERIES_MIX = [
   { id: 'tm',   n: 'Total Marketing',   c: 'var(--muted)', dash: '2 4', f: () => true, inv: true, total: true },
 ];
 const SERIE = Object.fromEntries(SERIES_MIX.map(s => [s.id, s]));
-const METRICAS_COSTO = { cpl: ['CP Lead', 'reg'], cpql: ['CP Calificado', 'cal'], cpa: ['CP Asignado', 'asg'], cpcie: ['CP Cierre', 'cie'] };
-const METRICAS_VOL   = { reg: 'Registros', cal: 'Calificados', asg: 'Asignados', cie: 'Cierres' };
+const METRICAS_COSTO = { cpl: ['CP Lead', 'reg'], cpql: ['CP Calificado', 'cal'], cpa: ['CP Asignado', 'asg'],
+  cpcom: ['CP asignado comercial', 'acom'], cpcie: ['CP Cierre', 'cie'] };
+const METRICAS_VOL   = { reg: 'Registros', cal: 'Calificados', asg: 'Asignados', acm: 'Llegaron a comercial MM',
+  aci: 'Llegaron a comercial Inmo', cie: 'Cierres' };
 const MIX = {
   costo: 'cpa', vol: 'asg', modoInv: 'abs',
   serCosto: new Set(['web', 'lf', 'tp']),
@@ -798,8 +796,6 @@ function renderMix(wrap, R, cols, colDe, gran, mxn, desde, hasta) {
   // Tarjetas
   const tp = acc.tp.tot, web = acc.web.tot, lf = acc.lf.tot;
   const shareWeb = div(web.inv, web.inv + lf.inv);
-  // Con una línea elegida, la inversión es la total y el costo es esa inversión
-  // entre los resultados de la línea (ver COSTO_POR_RESULTADO).
   const cpa = a => div(a.inv, a.asg), cpql = a => div(a.inv, a.cal);
   const delta = (id, fn) => {
     if (!hayPrev) return '';
@@ -1137,7 +1133,7 @@ async function loadData() {
     ]);
     rows = parseCSV(dataTxt);
     if (!rows.length || !rows[0].fecha) throw new Error('la hoja no trae filas con fecha');
-    if (!('linea' in rows[0])) throw new Error('la hoja trae el formato anterior; corre actualizarTablero con el script nuevo');
+    if (!('asignados_com_mm' in rows[0])) throw new Error('la hoja trae el formato anterior; corre actualizarTablero con el script nuevo');
     METAS = metasTxt ? parseCSV(metasTxt) : [];
     TC_TRM = {};
     (tcTxt ? parseCSV(tcTxt) : []).forEach(r => { TC_TRM[r.mes] = toNum(r.tasa); });
