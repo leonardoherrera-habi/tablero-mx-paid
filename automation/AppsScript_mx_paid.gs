@@ -46,10 +46,19 @@ var DICT_TAB = 'MX';
 // año; la hoja aguanta 10 millones de celdas, asi que sobra para varios años.
 var INICIO_HISTORIA = '2024-01-01';
 
-var COLUMNAS = ['fecha', 'segmento', 'sub_canal', 'plataforma', 'campana', 'medio',
+var COLUMNAS = ['fecha', 'segmento', 'plataforma', 'campana', 'medio', 'linea',
                 'creados', 'calificados', 'asignados', 'cita_agendada', 'cierres',
-                'inversion', 'impressions', 'clicks'];
+                'inversion', 'impressions', 'clicks', 'calificados_nuevo', 'asignados_nuevo'];
 var N_TEXTO = 6;  // las primeras 6 columnas son texto; el resto, numeros
+// sub_canal se quito de la salida el 2-dic-2026: index.html ya no lo usa y,
+// con la linea MM / Inmo y la historia desde 2024, duplicaba las filas.
+
+// Metas del indicador nuevo ("Asig. marketing"), diarias y del total de Mexico.
+// Es la hoja que alimenta la app "Cumplimiento Q4 · Habi y Tuhabi": del 18-nov al
+// 1-dic-2026 suma 2,522.3, igual que la app. OJO: es una COPIA del 5-nov-2026; si
+// el original cambia, actualizar el ID.
+var PLAN_NUEVO_SHEET_ID = '1LlET9Pn0rmZ-eW--dqSb5iq89CzM_liZjK3GF57gDeg';
+var PLAN_NUEVO_TAB = 'Plan MX';
 
 // Planning 2026 Oficial de Camilo Otoya. De ahi salen las metas de asignados
 // ("MX Fuentes"), las de inversion ("MX Inversion") y el tipo de cambio diario
@@ -153,6 +162,20 @@ var SQL = [
   "  GROUP BY nid",
   "),",
   "",
+  // Linea MM / Inmo y el indicador nuevo de asignados ("Asignados marketing",
+  // el que hoy reporta el WBR). Verificado el 2-dic-2026: 18-nov a 1-dic da
+  // 2,323, igual que la app de metas; semana del 23-nov, 1,132, igual que el WBR.
+  // linea_calificacion: 'ambas' (MM & Inmo), 'solo MM', 'solo INMO'.
+  "linea_mm_inmo AS (",
+  "  SELECT nid,",
+  "    ANY_VALUE(linea_calificacion) AS linea,",
+  "    LOGICAL_OR(calificado_mm OR calificado_inmo) AS calificado,",
+  "    MIN(IF(en_indicador, fecha_llegada, NULL)) AS d_llegada",
+  "  FROM `sellers-main-prod.bi_mx.marketing_funnel_asignado_marketing_mx`",
+  "  WHERE pais = 'MX'",
+  "  GROUP BY nid",
+  "),",
+  "",
   "cierres AS (",
   "  SELECT nid, MIN(DATE(fecha)) AS d",
   "  FROM `sellers-main-prod.bi_mx.seguimiento_funnel_mex`",
@@ -160,10 +183,10 @@ var SQL = [
   "  GROUP BY nid",
   "),",
   "",
-  // 4. Clasificacion del lead en su segmento. Misma reasignacion de fuente que
-  // query.sql (llave mkt_channel_big del diccionario) y la regla de Paid del
-  // Planning: mkt_media = 'Paid' o mkt_channel_medium termina en " Paid". Sin
-  // filtro de fecha de creacion: un lead viejo puede cerrar dentro de la ventana.
+  // 4. Clasificacion del lead en su segmento: su fuente_id y la regla de Paid
+  // del Planning (mkt_media = 'Paid' o mkt_channel_medium termina en " Paid").
+  // Brand y Marketing Loop van aparte. Sin filtro de fecha de creacion: un lead
+  // viejo puede cerrar dentro de la ventana.
   "leads AS (",
   "  SELECT t.nid,",
   "    DATE(t.fecha_creacion) AS d_cre,",
@@ -174,10 +197,16 @@ var SQL = [
   "    m.d AS d_asg,",
   "    DATE(t.fecha_cita_agendada) AS d_cit,",
   "    c.d AS d_cie,",
+  // Indicador nuevo. La tabla no trae fecha de calificacion: se usa la de
+  // pricing y, si no paso por pricing (solo Inmo), la de creacion. Registro a
+  // calificacion es de 0 dias de mediana.
+  "    IF(ln.calificado, COALESCE(DATE(t.fecha_a_pricing), DATE(t.fecha_creacion)), NULL) AS d_caln,",
+  "    ln.d_llegada AS d_asgn,",
+  "    CASE ln.linea WHEN 'ambas' THEN 'Ambas' WHEN 'solo MM' THEN 'Solo MM'",
+  "      WHEN 'solo INMO' THEN 'Solo Inmo' ELSE 'Sin línea' END AS linea,",
   "    CASE",
   "      WHEN lp.nid IS NOT NULL THEN 'Marketing Loop'",
   "      WHEN d.channel_big = 'Brand' THEN 'Brand'",
-  "      WHEN d.channel_big = 'Propiedades' THEN 'Propiedades'",
   "      WHEN f.fid = 3  THEN IF(f.es_paid, 'WEB Paid', 'WEB Direct')",
   "      WHEN f.fid = 7  THEN IF(f.es_paid, 'Habímetro Paid', 'Habímetro Direct')",
   "      WHEN f.fid = 47 THEN 'Lead Forms'",
@@ -203,14 +232,13 @@ var SQL = [
   "  LEFT JOIN asignados_wbr m ON m.nid = t.nid",
   "  LEFT JOIN cierres c ON c.nid = t.nid",
   "  LEFT JOIN loop_nids lp ON lp.nid = t.nid",
+  "  LEFT JOIN linea_mm_inmo ln ON ln.nid = t.nid",
   "  CROSS JOIN UNNEST([STRUCT(",
-  "    CASE",
-  "      WHEN t.campana_mercadeo IS NULL OR t.campana_mercadeo IN ('', 'xxxxx') THEN t.fuente_id",
-  "      WHEN d.channel_big = 'WEB' THEN 3",
-  "      WHEN d.channel_big = 'Estudio Inmueble' THEN 7",
-  "      WHEN d.channel_big = 'Lead Forms' THEN 47",
-  "      ELSE t.fuente_id",
-  "    END AS fid,",
+  // La fuente es donde TERMINO el lead (fuente_id), como "MX Query Leads" del
+  // Planning; la campaña solo decide si es Paid (decision de Leonardo,
+  // 2-dic-2026). Antes la campaña reasignaba la fuente por mkt_channel_big y
+  // movia leads entre Lead Forms y WEB (1-20 oct: LF 458 contra 476 de Camilo).
+  "    t.fuente_id AS fid,",
   "    COALESCE(d.media = 'Paid' OR d.channel_medium LIKE '% Paid', FALSE) AS es_paid",
   "  )]) AS f",
   "  WHERE t.fecha_creacion IS NOT NULL",
@@ -224,26 +252,29 @@ var SQL = [
   "",
   // 5. Un evento por etapa, cada uno en su propia fecha.
   "eventos AS (",
-  "  SELECT seg, medio, pl, cmp, sub, e.etapa, e.d",
+  "  SELECT seg, medio, pl, cmp, sub, linea, e.etapa, e.d",
   "  FROM leads, UNNEST([",
   "    STRUCT('cre' AS etapa, d_cre AS d), ('cal', d_cal), ('asg', d_asg),",
-  "    ('cit', d_cit), ('cie', d_cie)]) AS e",
+  "    ('cit', d_cit), ('cie', d_cie), ('caln', d_caln), ('asgn', d_asgn)]) AS e",
   "  WHERE e.d >= " + DESDE + " AND e.d < " + HOY,
   "),",
   "",
   "funnel_agg AS (",
-  "  SELECT d, seg, medio, pl, cmp, sub,",
+  "  SELECT d, seg, medio, pl, cmp, sub, linea,",
   "    COUNTIF(etapa = 'cre') AS cre, COUNTIF(etapa = 'cal') AS cal,",
   "    COUNTIF(etapa = 'asg') AS asg, COUNTIF(etapa = 'cit') AS cit,",
-  "    COUNTIF(etapa = 'cie') AS cie",
+  "    COUNTIF(etapa = 'cie') AS cie,",
+  "    COUNTIF(etapa = 'caln') AS caln, COUNTIF(etapa = 'asgn') AS asgn",
   "  FROM eventos",
-  "  GROUP BY d, seg, medio, pl, cmp, sub",
+  "  GROUP BY d, seg, medio, pl, cmp, sub, linea",
   "),",
   "",
+  // La inversion no se separa por linea: va con linea vacia.
   "unido AS (",
-  "  SELECT d, seg, medio, pl, cmp, sub, imp, clk, spend, 0 AS cre, 0 AS cal, 0 AS asg, 0 AS cit, 0 AS cie FROM spend_agg",
+  "  SELECT d, seg, medio, pl, cmp, sub, '' AS linea, imp, clk, spend,",
+  "    0 AS cre, 0 AS cal, 0 AS asg, 0 AS cit, 0 AS cie, 0 AS caln, 0 AS asgn FROM spend_agg",
   "  UNION ALL",
-  "  SELECT d, seg, medio, pl, cmp, sub, 0, 0, 0.0, cre, cal, asg, cit, cie FROM funnel_agg",
+  "  SELECT d, seg, medio, pl, cmp, sub, linea, 0, 0, 0.0, cre, cal, asg, cit, cie, caln, asgn FROM funnel_agg",
   ")",
   "",
   // 6. Salida con la forma que espera index.html (ver COLUMNAS). Una fila por
@@ -251,7 +282,6 @@ var SQL = [
   "SELECT",
   "  FORMAT_DATE('%Y-%m-%d', d) AS fecha,",
   "  seg AS segmento,",
-  "  sub AS sub_canal,",
   // Normaliza mayusculas: el diccionario y la tabla de inversion escriben
   // distinto la misma plataforma (google / Google).
   "  CASE LOWER(IFNULL(pl, ''))",
@@ -260,11 +290,13 @@ var SQL = [
   "    ELSE pl END AS plataforma,",
   "  cmp AS campana,",
   "  medio,",
+  "  linea,",
   "  SUM(cre) AS creados, SUM(cal) AS calificados, SUM(asg) AS asignados,",
   "  SUM(cit) AS cita_agendada, SUM(cie) AS cierres,",
   "  ROUND(SUM(IFNULL(spend, 0)), 2) AS inversion,",
   "  CAST(SUM(IFNULL(imp, 0)) AS INT64) AS impressions,",
-  "  CAST(SUM(IFNULL(clk, 0)) AS INT64) AS clicks",
+  "  CAST(SUM(IFNULL(clk, 0)) AS INT64) AS clicks,",
+  "  SUM(caln) AS calificados_nuevo, SUM(asgn) AS asignados_nuevo",
   "FROM unido",
   "GROUP BY 1, 2, 3, 4, 5, 6",
   "ORDER BY 1, 2, 3, 4, 5, 6"
@@ -273,13 +305,6 @@ var SQL = [
 
 function actualizarTablero() {
   var dict = leerDiccionario_();
-  var filas = consultarBigQuery_(SQL, dict);
-
-  // Una respuesta vacia casi siempre es un error disfrazado. Sobrescribir la
-  // hoja con nada dejaria el tablero en ceros sin avisar.
-  if (filas.length < 1000) {
-    throw new Error('BigQuery devolvio solo ' + filas.length + ' filas — no se toca la hoja.');
-  }
 
   // Por ID y no getActiveSpreadsheet(): el 26-oct-2026 una corrida fallo con
   // "No se encontro la hoja 1086648177", un gid que no existe en esta hoja.
@@ -289,18 +314,23 @@ function actualizarTablero() {
   // tablero leeria 0. En_US exporta 0.86. (index.html tambien tolera la coma.)
   if (ss.getSpreadsheetLocale() !== 'en_US') ss.setSpreadsheetLocale('en_US');
   var hoja = obtenerPestana_(ss, 'data');
-  var datos = [COLUMNAS].concat(filas);
 
-  // Escribe por bloques para no topar los limites de una sola llamada.
-  var BLOQUE = 10000;
-  for (var i = 0; i < datos.length; i += BLOQUE) {
-    var parte = datos.slice(i, i + BLOQUE);
-    hoja.getRange(i + 1, 1, parte.length, COLUMNAS.length).setValues(parte);
-  }
+  // Se escribe pagina por pagina, sin juntar todas las filas en memoria: con la
+  // historia desde 2024 y la linea MM / Inmo son ~100 mil filas, y tenerlas
+  // todas a la vez rebasaba la memoria de Apps Script (2-dic-2026).
+  var escritas = 0, desde = null, hasta = null;
+  hoja.getRange(1, 1, 1, COLUMNAS.length).setValues([COLUMNAS]);
+  var total = consultarBigQuery_(SQL, dict, function (pagina) {
+    hoja.getRange(escritas + 2, 1, pagina.length, COLUMNAS.length).setValues(pagina);
+    escritas += pagina.length;
+    if (desde === null) desde = pagina[0][0];
+    hasta = pagina[pagina.length - 1][0];
+  });
+  if (escritas !== total) throw new Error('Se escribieron ' + escritas + ' de ' + total + ' filas.');
   // Limpia lo que sobre de una corrida anterior mas larga.
   var ultima = hoja.getLastRow();
-  if (ultima > datos.length) {
-    hoja.getRange(datos.length + 1, 1, ultima - datos.length, COLUMNAS.length).clearContent();
+  if (ultima > escritas + 1) {
+    hoja.getRange(escritas + 2, 1, ultima - escritas - 1, hoja.getLastColumn()).clearContent();
   }
 
   // Metas y tipo de cambio. Si el Planning falla, el tablero sigue con los datos
@@ -309,21 +339,21 @@ function actualizarTablero() {
   try {
     var planning = SpreadsheetApp.openById(PLANNING_SHEET_ID);
     gidMetas = escribirTabla_(ss, 'metas',
-      [['tipo', 'desde', 'hasta', 'segmento', 'meta_asignados', 'meta_inversion_mxn']].concat(leerMetas_(planning)));
+      [['tipo', 'desde', 'hasta', 'segmento', 'meta_asignados', 'meta_inversion_mxn']]
+        .concat(leerMetas_(planning), leerMetasNuevo_()));
     gidTc = escribirTabla_(ss, 'tc', [['mes', 'tasa']].concat(leerTipoCambio_(planning)));
   } catch (e) {
     avisoPlanning = e.message;
     Logger.log('No se pudieron leer metas o tipo de cambio del Planning: ' + e.message);
   }
 
-  var fechas = filas.map(function (f) { return f[0]; });
   var meta = obtenerPestana_(ss, 'meta');
   meta.clearContents();
   meta.getRange(1, 1, 8, 2).setValues([
     ['generado_utc', new Date().toISOString()],
-    ['registros', filas.length],
-    ['desde', fechas[0]],
-    ['hasta', fechas[fechas.length - 1]],
+    ['registros', escritas],
+    ['desde', desde],
+    ['hasta', hasta],
     ['filas_diccionario', dict.length],
     // index.html lee aqui los gid de las pestañas nuevas, para no tener que
     // copiarlos a mano cuando el script las crea.
@@ -332,7 +362,7 @@ function actualizarTablero() {
     ['aviso_planning', avisoPlanning]
   ]);
 
-  Logger.log('Actualizadas ' + filas.length + ' filas (' + fechas[0] + ' a ' + fechas[fechas.length - 1] + ').');
+  Logger.log('Actualizadas ' + escritas + ' filas (' + desde + ' a ' + hasta + ').');
   Logger.log('SHEET_ID: ' + ss.getId() + ' | gid data: ' + hoja.getSheetId() + ' | gid meta: ' + meta.getSheetId());
 }
 
@@ -367,11 +397,16 @@ function leerDiccionario_() {
 }
 
 
-function consultarBigQuery_(sql, dict) {
+// Corre la consulta y entrega el resultado por paginas a `alPagina`, sin
+// guardarlo completo. Devuelve el total de filas. Antes de entregar la primera
+// pagina revisa que el resultado no venga casi vacio: escribir nada dejaria el
+// tablero en ceros sin avisar.
+function consultarBigQuery_(sql, dict, alPagina) {
   var req = {
     query: sql,
     useLegacySql: false,
     timeoutMs: 120000,
+    maxResults: 1,   // las filas se piden despues, por paginas
     parameterMode: 'NAMED',
     queryParameters: [{
       name: 'dict',
@@ -391,24 +426,27 @@ function consultarBigQuery_(sql, dict) {
   }
   if (!res.jobComplete) throw new Error('El job de BigQuery no termino a tiempo.');
 
-  var filas = [];
+  var total = Number(res.totalRows || 0);
+  if (total < 1000) throw new Error('BigQuery devolvio solo ' + total + ' filas — no se toca la hoja.');
+
   var pageToken = null;
   do {
-    if (pageToken) {
-      res = BigQuery.Jobs.getQueryResults(PROJECT_ID, jobId, { location: location, pageToken: pageToken });
-    }
-    (res.rows || []).forEach(function (r) {
-      // Las primeras N_TEXTO columnas son texto; el resto numeros (asi la hoja
-      // no las guarda como cadenas).
-      filas.push(r.f.map(function (c, i) {
+    var opciones = { location: location, maxResults: 10000 };
+    if (pageToken) opciones.pageToken = pageToken;
+    res = BigQuery.Jobs.getQueryResults(PROJECT_ID, jobId, opciones);
+    // Las primeras N_TEXTO columnas son texto; el resto numeros (asi la hoja
+    // no las guarda como cadenas).
+    var pagina = (res.rows || []).map(function (r) {
+      return r.f.map(function (c, i) {
         if (i < N_TEXTO) return c.v === null ? '' : c.v;
         return c.v === null ? 0 : Number(c.v);
-      }));
+      });
     });
+    if (pagina.length) alPagina(pagina);
     pageToken = res.pageToken;
   } while (pageToken);
 
-  return filas;
+  return total;
 }
 
 
@@ -452,6 +490,35 @@ function leerMetas_(planning) {
     return k.split('|').concat([metas[k].asg, metas[k].inv]);
   });
   if (filas.length < 20) throw new Error('El Planning trae solo ' + filas.length + ' metas; algo cambio.');
+  return filas;
+}
+
+
+// Metas diarias del indicador nuevo ("Asig. marketing") del total de Mexico.
+// Columnas de "Plan MX": A fecha (dd/mm/yyyy), L "Asig. marketing". Se buscan
+// por encabezado para no depender de la posicion. Van como tipo 'diaria_nuevo'
+// y segmento 'TOTAL'; index.html las reparte por segmento con los pesos de las
+// metas viejas, igual que la app de metas.
+function leerMetasNuevo_() {
+  var libro = SpreadsheetApp.openById(PLAN_NUEVO_SHEET_ID);
+  var hoja = libro.getSheetByName(PLAN_NUEVO_TAB);
+  if (!hoja) throw new Error('La hoja del plan nuevo no tiene la pestaña ' + PLAN_NUEVO_TAB);
+  var tz = libro.getSpreadsheetTimeZone();
+  var v = hoja.getDataRange().getValues();
+  var col = -1;
+  for (var r = 0; r < 3 && col < 0; r++) {
+    for (var j = 0; j < v[r].length; j++) if (/Asig\. marketing/.test(String(v[r][j]))) { col = j; break; }
+  }
+  if (col < 0) throw new Error('No encontre la columna "Asig. marketing" en ' + PLAN_NUEVO_TAB);
+  var filas = [];
+  v.forEach(function (fila) {
+    if (!(fila[0] instanceof Date)) return;
+    var meta = Number(fila[col]);
+    if (!meta) return;
+    var d = Utilities.formatDate(fila[0], tz, 'yyyy-MM-dd');
+    filas.push(['diaria_nuevo', d, d, 'TOTAL', Math.round(meta * 10) / 10, '']);
+  });
+  if (filas.length < 28) throw new Error('El plan nuevo trae solo ' + filas.length + ' dias de meta.');
   return filas;
 }
 

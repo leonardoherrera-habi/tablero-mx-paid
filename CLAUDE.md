@@ -80,6 +80,14 @@ Fuentes" e inversión de "MX Inversion" del Planning, en MXN; a USD a 18.5) y `t
 (promedio mensual de la pestaña TRM); `meta` guarda sus gid. Las tasas 2026 están
 fijas en `TASAS` de `index.html`: nov y dic son estimadas y Leonardo las actualiza.
 
+Desde el 2-dic-2026: historia desde el 1-ene-2024; la **fuente es donde terminó el lead**
+(`fuente_id`, como Camilo; la campaña sólo decide Paid); selector de **asignados nuevo**
+("Asignados marketing", `bi_mx.marketing_funnel_asignado_marketing_mx`, el que reporta el
+WBR; default) **/ viejo** (mart), y de **línea** Todas / Ambas / Solo MM / Solo Inmo. Metas
+nuevas: hoja "Planning Q4 2026 · Asignados nuevos" (una copia; ver `PLAN_NUEVO_SHEET_ID`).
+El script escribe por páginas porque ~140 mil filas rebasaban la memoria de Apps Script.
+Detalle de cómo medimos en `DEFINICIONES-MEDICION.md` (local, no se sube).
+
 El `data.json` viejo usaba otro universo de leads: el 10-jun-2026 traía 335
 creados, contra 414 (fuentes 3 + 7 + 47) de la lógica de `query.sql`, que es la
 que usa ahora el tablero. La inversión sí cuadra al centavo.
