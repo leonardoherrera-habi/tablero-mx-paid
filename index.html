@@ -293,8 +293,9 @@
     tabla, incluidos los Inmo que no pasan por pricing. <em>Viejo</em> = mart del WBR y calificados que llegaron a pricing: cuadra con
     Marketing NEW y con las metas del Planning.<br>
     <strong>Línea.</strong> Ambas (aplica a MM y a Inmo), Solo MM y Solo Inmo, según <code>linea_calificacion</code>. Filtra calificados,
-    asignados, citas y cierres; registros, clics e inversión no se separan por línea, así que con una línea elegida no hay costos. Con
-    "Todas", cada bloque muestra sus asignados repartidos por línea.<br>
+    asignados, citas y cierres; registros, clics e inversión no se separan por línea. Con una línea elegida la inversión es la
+    <strong>total</strong> de la campaña y los costos marcados con * son esa inversión total entre los resultados de la línea. Con
+    "Todas", cada bloque muestra sus asignados repartidos por línea. "Todas" es todo; "Ambas" sólo los leads que califican a MM y a Inmo.<br>
     <strong>Metas.</strong> De asignados ("MX Fuentes") e inversión ("MX Inversion") del Planning 2026 Oficial. En columnas de semana, mes,
     trimestre o año completos se usa la meta exacta del Planning; en días o periodos parciales, la meta mensual repartida por día.
     La meta de inversión está en pesos y se pasa a USD a la tasa fija del budget (18.5). Con asignados <em>nuevo</em>, la meta es la del plan
@@ -633,8 +634,13 @@ function leerSeleccion() {
   SEL.nuevo = document.querySelector('#f-ind .on').dataset.v === 'nuevo';
   SEL.linea = document.getElementById('f-linea').value;
 }
+// Con una línea elegida la inversión es la TOTAL de la campaña (no se puede
+// separar entre MM e Inmo); los costos por resultado marcados con * son esa
+// inversión total entre los resultados de la línea: cuánto cuesta cada
+// resultado de esa línea si se le carga toda la inversión.
+const COSTO_POR_RESULTADO = new Set(['cpl', 'cpql', 'cpa', 'cpci', 'cpcie']);
 const textoSeleccion = () => ` · asignados ${SEL.nuevo ? 'nuevo' : 'viejo'}` +
-  (SEL.linea ? ` · línea ${SEL.linea} (sin inversión ni costos: no se separan por línea)` : '');
+  (SEL.linea ? ` · línea ${SEL.linea}: inversión total de la campaña; * costo = inversión total ÷ resultados de la línea` : '');
 
 function render() {
   if (!DATA.length) return;
@@ -703,10 +709,10 @@ function render() {
     // Clave, según el selector); las metas no aplican porque son por segmento.
     const inds = lista.filter(k => {
       const req = IND[k].req;
-      if (req === 'inv') return conInv.has(bi) && !SEL.linea;
+      if (req === 'inv') return conInv.has(bi);
       if (req === 'imp') return conImp.has(bi);
       if (req === 'meta') return !!(b.meta && METAS.length) && !SEL.linea;
-      if (req === 'metaInv') return !!(b.metaInv && METAS.length) && !SEL.linea;
+      if (req === 'metaInv') return !!(b.metaInv && METAS.length);
       if (req === 'lineas') return !SEL.linea;
       return true;
     });
@@ -718,7 +724,7 @@ function render() {
       const vt = ind.v(tot, refTot);
       const prom = ind.suma && vt != null ? vt / dias : null;
       h += `<tr class="${trCls}"><td class="c-seg" title="${esc(b.n)}${b.nota ? ' — ' + esc(b.nota) : ''}">${titulo}</td>` +
-           `<td class="c-ind">${ind.l}</td>` +
+           `<td class="c-ind">${ind.l}${SEL.linea && COSTO_POR_RESULTADO.has(k) ? ' *' : ''}</td>` +
            `<td class="c-tot ${claseVal(ind.t, vt)}">${fmtVal(ind.t, vt)}</td>` +
            `<td class="c-avg">${prom == null ? '' : fmtVal(ind.t === 'money' || ind.t === 'meta$' ? 'cost' : 'x', prom)}</td>`;
       porCol.forEach((a, i) => {
@@ -792,9 +798,9 @@ function renderMix(wrap, R, cols, colDe, gran, mxn, desde, hasta) {
   // Tarjetas
   const tp = acc.tp.tot, web = acc.web.tot, lf = acc.lf.tot;
   const shareWeb = div(web.inv, web.inv + lf.inv);
-  // Con una línea elegida los costos no tienen sentido: la inversión es de todas.
-  const cpa = a => (SEL.linea ? null : div(a.inv, a.asg)), cpql = a => (SEL.linea ? null : div(a.inv, a.cal));
-  const sinCostos = '<div class="empty">Con una línea elegida no se muestran costos: la inversión no se separa por MM / Inmo.</div>';
+  // Con una línea elegida, la inversión es la total y el costo es esa inversión
+  // entre los resultados de la línea (ver COSTO_POR_RESULTADO).
+  const cpa = a => div(a.inv, a.asg), cpql = a => div(a.inv, a.cal);
   const delta = (id, fn) => {
     if (!hayPrev) return '';
     const a = fn(acc[id].tot), b = fn(prev[id]);
@@ -832,7 +838,7 @@ function renderMix(wrap, R, cols, colDe, gran, mxn, desde, hasta) {
   const serC = SERIES_MIX.filter(s => s.inv && MIX.serCosto.has(s.id));
   h += card(nomCosto + ' por fuente', 'sólo fuentes con inversión; las líneas punteadas son totales',
     selectControl('costo', Object.fromEntries(Object.entries(METRICAS_COSTO).map(([k, v]) => [k, v[0]]))) + chips('serCosto', SERIES_MIX.filter(s => s.inv)),
-    SEL.linea ? sinCostos : lineas('c-costo', W, etiquetas, serC.map(s => ({ s, v: acc[s.id].porCol.map(a => div(a.inv, a[campo])) })), costoFmt, { parcial }));
+    lineas('c-costo', W, etiquetas, serC.map(s => ({ s, v: acc[s.id].porCol.map(a => div(a.inv, a[campo])) })), costoFmt, { parcial }));
 
   // 3. Holgura de WEB frente a Lead Forms
   const hol = acc.web.porCol.map((a, i) => { const x = div(cpa(acc.lf.porCol[i]), cpa(a)); return x == null ? null : x - 1; });
@@ -851,7 +857,7 @@ function renderMix(wrap, R, cols, colDe, gran, mxn, desde, hasta) {
   h += card('Holgura de WEB frente a Lead Forms',
     'CP Asignado de Lead Forms ÷ CP Asignado de WEB − 1: cuánto puede encarecerse el asignado de WEB antes de costar lo mismo que el de Lead Forms. ' +
     'Arriba de "iguales", WEB es más barato. Es <b>promedio</b>, no marginal: el techo del espacio que hay, no lo que vas a conseguir.',
-    '', SEL.linea ? sinCostos : lineas('c-hol', W, etiquetas, [
+    '', lineas('c-hol', W, etiquetas, [
       { s: { n: 'Por periodo', c: 'var(--muted)' }, v: hol },
       { s: { n: 'Móvil 4 periodos', c: 'var(--s1)' }, v: movil },
     ], fmtHol, { refs: refsHol, parcial }));
